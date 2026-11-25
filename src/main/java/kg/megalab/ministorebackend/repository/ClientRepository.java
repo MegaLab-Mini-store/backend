@@ -48,4 +48,8 @@ public interface ClientRepository extends JpaRepository<Client, Long> {
     void addBonuses(@Param("clientId") Long clientId,
                     @Param("amount") Long amount,
                     @Param("now") OffsetDateTime now);
+
+    // US30: найти клиента по Telegram ID при входе в Mini App
+    @EntityGraph(attributePaths = "loyaltyLevel")
+    Optional<Client> findByTelegramId(Long telegramId);
 }
