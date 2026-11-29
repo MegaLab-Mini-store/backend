@@ -62,6 +62,7 @@ class ClientMeControllerTest {
                 """).param("min", TG_MIN).param("max", TG_MAX).update();
         jdbc.sql("DELETE FROM clients WHERE telegram_id BETWEEN :min AND :max")
                 .param("min", TG_MIN).param("max", TG_MAX).update();
+        jdbc.sql("DELETE FROM loyalty_levels WHERE name LIKE 'test-us30-%'").update(); // US-30 шаг 4
 
         // US-30 шаг 3: кассир и товар для тестовых продаж
         userId = jdbc.sql("""
@@ -163,6 +164,52 @@ class ClientMeControllerTest {
                 .andExpect(jsonPath("$.items.length()").value(0));
     }
 
+    // US-30 шаг 4, критерий 2: начисление видно в истории бонусов и в балансе
+    @Test
+    void bonusHistoryShowsAccrual() throws Exception {
+        long tgId = TG_MIN + 9;
+        String token = login(tgId, "Асель");
+        giveLevel(tgId, 200); // 2%
+        Long saleId = sell("test-us30-0003", codeOf(tgId), 7, 10000L); // 700 сом -> 14 сом бонусов
+
+        mvc.perform(get("/api/v1/clients/me/bonus-transactions").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].created_at").isNotEmpty())
+                .andExpect(jsonPath("$.items[0].operation_type").value("ACCRUAL"))
+                .andExpect(jsonPath("$.items[0].amount").value(1400))
+                .andExpect(jsonPath("$.items[0].sale_id").value(saleId))
+                .andExpect(jsonPath("$.items[0].base_amount").value(70000));
+
+        mvc.perform(get("/api/v1/clients/me").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.bonus_balance").value(1400));
+    }
+
+    // US-30 шаг 4: бонусов нет -> пустой список
+    @Test
+    void noBonusesGivesEmptyList() throws Exception {
+        String token = login(TG_MIN + 10, "Бакыт");
+
+        mvc.perform(get("/api/v1/clients/me/bonus-transactions").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
+    // US-30 шаг 4, критерий 5: чужие бонусы не видны
+    @Test
+    void otherClientsBonusesAreHidden() throws Exception {
+        long aselTg = TG_MIN + 11;
+        login(aselTg, "Асель");
+        giveLevel(aselTg, 200);
+        String bekzhan = login(TG_MIN + 12, "Бекжан");
+        sell("test-us30-0004", codeOf(aselTg), 7, 10000L);
+
+        mvc.perform(get("/api/v1/clients/me/bonus-transactions").header("Authorization", "Bearer " + bekzhan))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
     private String login(long tgId, String name) {
         return clientAuthService.loginWithTelegram(
                 TelegramTestData.initData(tgId, name, Instant.now())).accessToken();
@@ -173,10 +220,22 @@ class ClientMeControllerTest {
                 .param("tg", tgId).query(String.class).single();
     }
 
-    // US-30 шаг 3: продажа через настоящий сервис кассы (US-15), с кодом клиента из QR
-    private void sell(String clientUuid, String clientCode, int quantity, long unitPrice) {
-        saleService.completeSale(userId, new CompleteSaleRequest(
+    // US-30 шаг 3: продажа через настоящий сервис кассы (US-15), с кодом клиента из QR.
+    // US-30 шаг 4: возвращает id продажи
+    private Long sell(String clientUuid, String clientCode, int quantity, long unitPrice) {
+        return saleService.completeSale(userId, new CompleteSaleRequest(
                 clientUuid, PaymentMethod.CASH, null, null, clientCode, null,
-                List.of(new CompleteSaleItemRequest(breadId, quantity, unitPrice))));
+                List.of(new CompleteSaleItemRequest(breadId, quantity, unitPrice)))).saleId();
+    }
+
+    // US-30 шаг 4: перевести клиента на тестовый уровень с нужным процентом (200 = 2%)
+    private void giveLevel(long tgId, int cashbackPercentage) {
+        Long levelId = jdbc.sql("""
+                INSERT INTO loyalty_levels (name, cashback_percentage)
+                VALUES (:name, :pct) RETURNING id
+                """).param("name", "test-us30-" + tgId).param("pct", cashbackPercentage)
+                .query(Long.class).single();
+        jdbc.sql("UPDATE clients SET loyalty_level_id = :level WHERE telegram_id = :tg")
+                .param("level", levelId).param("tg", tgId).update();
     }
 }
