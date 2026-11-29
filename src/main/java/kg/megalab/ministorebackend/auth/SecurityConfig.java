@@ -10,9 +10,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AnonymousAuthenticationToken; // US-30
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authorization.AuthorizationDecision; // US-30
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication; // US-30
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,18 +31,33 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, AuthService auth) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, AuthService auth,
+                                    ClientAuthService clientAuth) throws Exception { // US-30: clientAuth
         return http.csrf(csrf -> csrf.disable())
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/api/auth/login", "/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers("/api/v1/auth/telegram").permitAll() // US-30: вход клиента Mini App
+                        .requestMatchers("/api/v1/clients/me", "/api/v1/clients/me/**").hasAuthority(ClientBearerFilter.ROLE_CLIENT) // US-30
+                        .anyRequest().access((authentication, context) -> // US-30: всё остальное - только кассир, не клиент
+                                new AuthorizationDecision(isStaff(authentication.get()))))
                 .addFilterBefore(new BearerFilter(auth), UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new ClientBearerFilter(clientAuth), BearerFilter.class) // US-30
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, error) ->
                         response.sendError(HttpStatus.UNAUTHORIZED.value(), "Требуется вход")))
                 .build();
+    }
+
+    // US-30: кассир = вошёл (не аноним) и не клиент Mini App
+    private static boolean isStaff(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return false;
+        }
+        return authentication.getAuthorities().stream()
+                .noneMatch(a -> ClientBearerFilter.ROLE_CLIENT.equals(a.getAuthority()));
     }
 
     private static final class BearerFilter extends OncePerRequestFilter {
