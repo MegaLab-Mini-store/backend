@@ -5,9 +5,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.List; // US-30 шаг 3
 
 import kg.megalab.ministorebackend.auth.ClientAuthService;
 import kg.megalab.ministorebackend.auth.TelegramTestData;
+import kg.megalab.ministorebackend.dto.CompleteSaleItemRequest; // US-30 шаг 3
+import kg.megalab.ministorebackend.dto.CompleteSaleRequest; // US-30 шаг 3
+import kg.megalab.ministorebackend.entity.PaymentMethod; // US-30 шаг 3
+import kg.megalab.ministorebackend.service.SaleService; // US-30 шаг 3
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,16 +33,47 @@ class ClientMeControllerTest {
 
     @Autowired MockMvc mvc;
     @Autowired ClientAuthService clientAuthService;
+    @Autowired SaleService saleService; // US-30 шаг 3
     @Autowired JdbcClient jdbc;
+
+    Long userId; // US-30 шаг 3
+    Long breadId; // US-30 шаг 3
 
     @BeforeEach
     void cleanUp() {
+        // US-30 шаг 3: сначала продажи и всё, что на них ссылается, потом клиенты
+        jdbc.sql("""
+                DELETE FROM bonus_transactions
+                 WHERE client_id IN (SELECT id FROM clients WHERE telegram_id BETWEEN :min AND :max)
+                """).param("min", TG_MIN).param("max", TG_MAX).update();
+        jdbc.sql("""
+                DELETE FROM inventory_movements
+                 WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US30-%')
+                """).update();
+        jdbc.sql("""
+                DELETE FROM sale_items
+                 WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US30-%')
+                """).update();
+        jdbc.sql("DELETE FROM sales WHERE client_uuid LIKE 'test-us30-%'").update();
+        jdbc.sql("DELETE FROM products WHERE barcode LIKE 'TEST-US30-%'").update();
         jdbc.sql("""
                 DELETE FROM client_sessions
                  WHERE client_id IN (SELECT id FROM clients WHERE telegram_id BETWEEN :min AND :max)
                 """).param("min", TG_MIN).param("max", TG_MAX).update();
         jdbc.sql("DELETE FROM clients WHERE telegram_id BETWEEN :min AND :max")
                 .param("min", TG_MIN).param("max", TG_MAX).update();
+
+        // US-30 шаг 3: кассир и товар для тестовых продаж
+        userId = jdbc.sql("""
+                INSERT INTO users (username, password_hash, role, created_at)
+                VALUES ('test-us30-cashier', 'hash', 'OWNER', now())
+                ON CONFLICT (username) DO UPDATE SET username = EXCLUDED.username
+                RETURNING id
+                """).query(Long.class).single();
+        breadId = jdbc.sql("""
+                INSERT INTO products (barcode, name, purchase_price, sale_price, stock_quantity, updated_at)
+                VALUES ('TEST-US30-BREAD', 'Хлеб', 1000, 5000, 100, now()) RETURNING id
+                """).query(Long.class).single();
     }
 
     @Test
@@ -84,6 +120,49 @@ class ClientMeControllerTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    // US-30 шаг 3, критерии 2 и 3: покупка с датой, суммой и составом чека
+    @Test
+    void purchasesShowDateAmountAndItems() throws Exception {
+        long tgId = TG_MIN + 5;
+        String token = login(tgId, "Асель");
+        sell("test-us30-0001", codeOf(tgId), 2, 5000L); // 2 хлеба по 50 сом
+
+        mvc.perform(get("/api/v1/clients/me/purchases").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].occurred_at").isNotEmpty())
+                .andExpect(jsonPath("$.items[0].total_amount").value(10000))
+                .andExpect(jsonPath("$.items[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$.items[0].items[0].product_name").value("Хлеб"))
+                .andExpect(jsonPath("$.items[0].items[0].quantity").value(2))
+                .andExpect(jsonPath("$.items[0].items[0].unit_price").value(5000))
+                .andExpect(jsonPath("$.items[0].items[0].subtotal").value(10000));
+    }
+
+    // US-30 шаг 3, критерий 4: покупок нет -> пустой список, а не ошибка
+    @Test
+    void noPurchasesGivesEmptyList() throws Exception {
+        String token = login(TG_MIN + 6, "Бакыт");
+
+        mvc.perform(get("/api/v1/clients/me/purchases").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
+    // US-30 шаг 3, критерий 5: чужие покупки не видны
+    @Test
+    void otherClientsPurchasesAreHidden() throws Exception {
+        long aselTg = TG_MIN + 7;
+        login(aselTg, "Асель");
+        String bekzhan = login(TG_MIN + 8, "Бекжан");
+        sell("test-us30-0002", codeOf(aselTg), 1, 5000L);
+
+        mvc.perform(get("/api/v1/clients/me/purchases").header("Authorization", "Bearer " + bekzhan))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
     private String login(long tgId, String name) {
         return clientAuthService.loginWithTelegram(
                 TelegramTestData.initData(tgId, name, Instant.now())).accessToken();
@@ -92,5 +171,12 @@ class ClientMeControllerTest {
     private String codeOf(long tgId) {
         return jdbc.sql("SELECT client_code FROM clients WHERE telegram_id = :tg")
                 .param("tg", tgId).query(String.class).single();
+    }
+
+    // US-30 шаг 3: продажа через настоящий сервис кассы (US-15), с кодом клиента из QR
+    private void sell(String clientUuid, String clientCode, int quantity, long unitPrice) {
+        saleService.completeSale(userId, new CompleteSaleRequest(
+                clientUuid, PaymentMethod.CASH, null, null, clientCode, null,
+                List.of(new CompleteSaleItemRequest(breadId, quantity, unitPrice))));
     }
 }
