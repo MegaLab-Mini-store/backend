@@ -23,12 +23,12 @@ public class LoyaltySettingsService {
 
     @Transactional(readOnly = true)
     public LoyaltySettingsResponse getSettings() {
-        return LoyaltySettingsResponse.from(load());
+        return LoyaltySettingsResponse.from(currentRules());
     }
 
     @Transactional
     public LoyaltySettingsResponse updateSettings(LoyaltySettingsUpdateRequest request) {
-        LoyaltySettings settings = load();
+        LoyaltySettings settings = currentRules();
         settings.changeRules(request.accrualBase(), request.rounding(), request.accrualMoment(),
                 OffsetDateTime.now(clock));
         try {
@@ -39,7 +39,8 @@ public class LoyaltySettingsService {
         return LoyaltySettingsResponse.from(settings);
     }
 
-    private LoyaltySettings load() {
+    // Действующие правила. Нужны и API, и BonusService (шаг 3).
+    public LoyaltySettings currentRules() {
         return loyaltySettingsRepository.findById(LoyaltySettings.SINGLE_ID)
                 .orElseThrow(() -> new IllegalStateException(
                         "В loyalty_settings нет строки с id = 1, её должна была создать миграция V8"));
