@@ -4,10 +4,7 @@ import kg.megalab.ministorebackend.dto.*;
 import kg.megalab.ministorebackend.entity.*;
 import kg.megalab.ministorebackend.exception.ClientNotFoundException;
 import kg.megalab.ministorebackend.exception.ResourceNotFoundException;
-import kg.megalab.ministorebackend.repository.ClientRepository;
-import kg.megalab.ministorebackend.repository.DebtRepository;
-import kg.megalab.ministorebackend.repository.LoyaltyLevelRepository;
-import kg.megalab.ministorebackend.repository.SaleRepository;
+import kg.megalab.ministorebackend.repository.*;
 import kg.megalab.ministorebackend.service.ClientService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.BeanUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +42,9 @@ class ClientServiceTest {
 
     @Mock
     private DebtRepository debtRepository;
+
+    @Mock
+    private BonusTransactionRepository bonusTransactionRepository;
 
     @InjectMocks
     private ClientService clientService;
@@ -331,5 +332,42 @@ class ClientServiceTest {
         );
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
         assertEquals("CLIENT_NOT_FOUND", ex.getBody().getProperties().get("errorCode"));
+    }
+
+    @Test
+    @DisplayName("Возвращает пагинированную историю начислений и списаний бонусов клиента")
+    void getClientBonusTransactions_ReturnsPage() {
+        when(clientRepository.existsByIdAndIsActiveTrue(5L)).thenReturn(true);
+
+        LoyaltySettings rules = BeanUtils.instantiateClass(LoyaltySettings.class);
+        ReflectionTestUtils.setField(rules, "bonusValue", 1);
+
+        BonusTransaction redemption = BonusTransaction.redemption(5L, 42L, 2500L, 10000L, rules);
+        ReflectionTestUtils.setField(redemption, "id", 12L);
+
+        Page<BonusTransaction> page = new PageImpl<>(
+                List.of(redemption), new OffsetBasedPageRequest(0, 50), 1L
+        );
+        when(bonusTransactionRepository.findAllByClientIdOrderByCreatedAtDescIdDesc(eq(5L), any(Pageable.class)))
+                .thenReturn(page);
+
+        PageResponse<BonusTransactionResponse> result = clientService.getClientBonusTransactions(5L, 50, 0);
+
+        assertEquals(1L, result.total());
+        assertEquals(1, result.items().size());
+        assertEquals(12L, result.items().getFirst().id());
+        assertEquals(42L, result.items().getFirst().saleId());
+        assertEquals(-2500L, result.items().getFirst().amount());
+        assertEquals(BonusOperationType.REDEMPTION, result.items().getFirst().operationType());
+    }
+
+    @Test
+    @DisplayName("Выбрасывает ClientNotFoundException при запросе истории бонусов несуществующего клиента")
+    void getClientBonusTransactions_WhenClientNotFound_ThrowsException() {
+        when(clientRepository.existsByIdAndIsActiveTrue(404L)).thenReturn(false);
+
+        assertThrows(ClientNotFoundException.class,
+                () -> clientService.getClientBonusTransactions(404L, 50, 0));
+        verifyNoInteractions(bonusTransactionRepository);
     }
 }

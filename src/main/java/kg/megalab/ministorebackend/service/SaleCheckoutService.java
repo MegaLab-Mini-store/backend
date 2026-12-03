@@ -1,9 +1,9 @@
 package kg.megalab.ministorebackend.service;
 
 import kg.megalab.ministorebackend.dto.*;
+import kg.megalab.ministorebackend.entity.LoyaltySettings;
 import kg.megalab.ministorebackend.entity.Product;
-import kg.megalab.ministorebackend.exception.InsufficientStockException;
-import kg.megalab.ministorebackend.exception.ResourceNotFoundException;
+import kg.megalab.ministorebackend.exception.*;
 import kg.megalab.ministorebackend.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -22,6 +22,7 @@ public class SaleCheckoutService {
 
     private final ProductRepository productRepository;
     private final ClientService clientService;
+    private final LoyaltySettingsService loyaltySettingsService;
 
     @Transactional(readOnly = true)
     public SaleItemResponse scanProductForSale(String barcode) {
@@ -94,6 +95,29 @@ public class SaleCheckoutService {
             ));
         }
 
-        return new SaleCalculationResponse(calculatedItems, totalAmount, clientResponse);
+        long bonusToSpend = request.bonusToSpend() != null ? request.bonusToSpend() : 0L;
+        if (bonusToSpend > 0 && clientResponse == null) {
+            throw new SaleRejectedException("VALIDATION_ERROR",
+                    "Списание бонусов невозможно без клиента");
+        }
+
+        long maxBonusSpend = 0L;
+        if (clientResponse != null) {
+            LoyaltySettings rules = loyaltySettingsService.currentRules();
+            long maxByPercent = BonusCalculator.maxRedeemAmount(totalAmount, rules.getMaxRedeemPercent());
+            maxBonusSpend = Math.min(clientResponse.bonusBalance(), maxByPercent);
+
+            if (bonusToSpend > maxByPercent) {
+                throw new BonusRedeemLimitExceededException(bonusToSpend, maxByPercent, rules.getMaxRedeemPercent());
+            }
+            if (bonusToSpend > clientResponse.bonusBalance()) {
+                throw new InsufficientBonusesException(clientResponse.bonusBalance(), bonusToSpend);
+            }
+        }
+
+        long paidAmount = totalAmount - bonusToSpend;
+        return new SaleCalculationResponse(
+                calculatedItems, totalAmount, clientResponse, maxBonusSpend, bonusToSpend, paidAmount
+        );
     }
 }

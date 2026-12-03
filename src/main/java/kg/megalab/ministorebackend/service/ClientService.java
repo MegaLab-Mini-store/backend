@@ -1,15 +1,13 @@
 package kg.megalab.ministorebackend.service;
 
 import kg.megalab.ministorebackend.dto.*;
+import kg.megalab.ministorebackend.entity.BonusTransaction;
 import kg.megalab.ministorebackend.entity.Client;
 import kg.megalab.ministorebackend.entity.LoyaltyLevel;
 import kg.megalab.ministorebackend.entity.Sale;
 import kg.megalab.ministorebackend.exception.ClientNotFoundException;
 import kg.megalab.ministorebackend.exception.ResourceNotFoundException;
-import kg.megalab.ministorebackend.repository.ClientRepository;
-import kg.megalab.ministorebackend.repository.DebtRepository;
-import kg.megalab.ministorebackend.repository.LoyaltyLevelRepository;
-import kg.megalab.ministorebackend.repository.SaleRepository;
+import kg.megalab.ministorebackend.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
@@ -33,6 +31,7 @@ public class ClientService {
     private final SaleRepository saleRepository;
     private final LoyaltyLevelRepository loyaltyLevelRepository;
     private final DebtRepository debtRepository;
+    private final BonusTransactionRepository bonusTransactionRepository;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Transactional(readOnly = true)
@@ -121,6 +120,19 @@ public class ClientService {
                 .toList();
 
         return new PageResponse<>(items, salesPage.getTotalElements(), limit, offset);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<BonusTransactionResponse> getClientBonusTransactions(Long clientId, int limit, int offset) {
+        if (!clientRepository.existsByIdAndIsActiveTrue(clientId)) {
+            throw new ClientNotFoundException(clientId);
+        }
+        Page<BonusTransaction> page = bonusTransactionRepository
+                .findAllByClientIdOrderByCreatedAtDescIdDesc(clientId, new OffsetBasedPageRequest(offset, limit));
+        List<BonusTransactionResponse> items = page.getContent().stream()
+                .map(BonusTransactionResponse::from)
+                .toList();
+        return new PageResponse<>(items, page.getTotalElements(), limit, offset);
     }
 
     public Client findActiveClientById(Long id) {

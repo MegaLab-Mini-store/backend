@@ -1,12 +1,15 @@
 package kg.megalab.ministorebackend;
 
 import kg.megalab.ministorebackend.dto.*;
+import kg.megalab.ministorebackend.entity.LoyaltySettings;
 import kg.megalab.ministorebackend.entity.Product;
+import kg.megalab.ministorebackend.exception.BonusRedeemLimitExceededException;
 import kg.megalab.ministorebackend.exception.ClientNotFoundException;
 import kg.megalab.ministorebackend.exception.InsufficientStockException;
 import kg.megalab.ministorebackend.exception.ResourceNotFoundException;
 import kg.megalab.ministorebackend.repository.ProductRepository;
 import kg.megalab.ministorebackend.service.ClientService;
+import kg.megalab.ministorebackend.service.LoyaltySettingsService;
 import kg.megalab.ministorebackend.service.SaleCheckoutService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
@@ -32,6 +36,9 @@ class SaleCheckoutServiceTest {
 
     @Mock
     private ClientService clientService;
+
+    @Mock
+    private LoyaltySettingsService loyaltySettingsService;
 
     @InjectMocks
     private SaleCheckoutService saleCheckoutService;
@@ -159,6 +166,16 @@ class SaleCheckoutServiceTest {
                 "CL-1001"
         );
 
+        LoyaltySettings rules = BeanUtils.instantiateClass(LoyaltySettings.class);
+        ReflectionTestUtils.setField(rules, "maxRedeemPercent", 5000);
+
+        when(productRepository.findAllById(Set.of(101L)))
+                .thenReturn(List.of(cola));
+        when(clientService.getClientByCode("CL-1001"))
+                .thenReturn(mockClient);
+        when(loyaltySettingsService.currentRules())
+                .thenReturn(rules);
+
         when(productRepository.findAllById(Set.of(101L)))
                 .thenReturn(List.of(cola));
         when(clientService.getClientByCode("CL-1001"))
@@ -206,5 +223,39 @@ class SaleCheckoutServiceTest {
 
         assertEquals(11000L, response.totalAmount());
         assertNull(response.client());
+    }
+
+    @Test
+    @DisplayName("Предрасчёт чека учитывает лимит 50%, баланс клиента и отклоняет превышение лимита")
+    void calculateAndValidateReceipt_WithBonusToSpend_CalculatesAndValidatesLimit() {
+        Product milk = createTestProduct(1L, "4600001", "Молоко 1л", 10000L, 10);
+        when(productRepository.findAllById(Set.of(1L))).thenReturn(List.of(milk));
+
+        ClientResponse mockClient = new ClientResponse(
+                10L, "CL-777", "Айгуль", "+996700112233", null,
+                new LoyaltyLevelResponse(1L, "Базовый", 100),
+                8000L, 0L, OffsetDateTime.now(), OffsetDateTime.now(), true
+        );
+        when(clientService.getClientByCode("CL-777")).thenReturn(mockClient);
+
+        LoyaltySettings rules = BeanUtils.instantiateClass(LoyaltySettings.class);
+        ReflectionTestUtils.setField(rules, "maxRedeemPercent", 5000);
+        when(loyaltySettingsService.currentRules()).thenReturn(rules);
+
+        SaleCheckoutRequest validRequest = new SaleCheckoutRequest(
+                List.of(new SaleItemRequest(1L, 1)), "CL-777", 4000L
+        );
+        SaleCalculationResponse response = saleCheckoutService.calculateAndValidateReceipt(validRequest);
+
+        assertEquals(10000L, response.totalAmount());
+        assertEquals(5000L, response.maxBonusSpend());
+        assertEquals(4000L, response.bonusSpent());
+        assertEquals(6000L, response.paidAmount());
+
+        SaleCheckoutRequest overLimitRequest = new SaleCheckoutRequest(
+                List.of(new SaleItemRequest(1L, 1)), "CL-777", 5001L
+        );
+        assertThrows(BonusRedeemLimitExceededException.class,
+                () -> saleCheckoutService.calculateAndValidateReceipt(overLimitRequest));
     }
 }

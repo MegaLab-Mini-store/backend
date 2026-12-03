@@ -5,6 +5,7 @@ import kg.megalab.ministorebackend.entity.BonusBase;
 import kg.megalab.ministorebackend.entity.BonusRounding;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 // Расчёт бонуса по правилам. Без базы и без Spring, поэтому проверяется обычным быстрым тестом.
 final class BonusCalculator {
@@ -27,6 +28,13 @@ final class BonusCalculator {
         return BigDecimal.valueOf(baseAmount)
                 .multiply(BigDecimal.valueOf(percent))
                 .divide(PERCENT_SCALE, 0, rounding.mode())
+                .longValueExact();
+    }
+
+    static long maxRedeemAmount(long totalAmount, int maxRedeemPercent) {
+        return BigDecimal.valueOf(totalAmount)
+                .multiply(BigDecimal.valueOf(maxRedeemPercent))
+                .divide(PERCENT_SCALE, 0, RoundingMode.FLOOR)
                 .longValueExact();
     }
 }
