@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import kg.megalab.ministorebackend.entity.BonusTransaction;
 import kg.megalab.ministorebackend.entity.Client;
+import kg.megalab.ministorebackend.entity.LoyaltySettings; // US-28
+import kg.megalab.ministorebackend.entity.PaymentMethod; // US-28
 import kg.megalab.ministorebackend.entity.Sale;
 import kg.megalab.ministorebackend.repository.BonusTransactionRepository;
 import kg.megalab.ministorebackend.repository.ClientRepository;
@@ -16,24 +18,30 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class BonusService {
 
-    private static final long PERCENT_SCALE = 10_000L; // 100% = 10000, 1% = 100
-
     private final BonusTransactionRepository bonusTransactionRepository;
     private final ClientRepository clientRepository;
+    private final LoyaltySettingsService loyaltySettingsService; // US-28
     private final Clock clock;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public long accrueForSale(Sale sale, Client client) {
+        // US-28: долг ещё не оплачен -> бонуса нет при любой базе начисления
+        if (sale.getPaymentMethod() == PaymentMethod.DEBT) {
+            return 0;
+        }
+
+        LoyaltySettings rules = loyaltySettingsService.currentRules(); // US-28
         int percent = client.getLoyaltyLevel().getCashbackPercentage();
-        long base = sale.getPaidAmount();
-        long bonus = base * percent / PERCENT_SCALE;
+        long base = BonusCalculator.baseAmount(rules.getAccrualBase(),
+                sale.getTotalAmount(), sale.getPaidAmount());           // US-28
+        long bonus = BonusCalculator.bonus(base, percent, rules.getRounding()); // US-28
 
         if (bonus == 0) {
             return 0;
         }
 
         bonusTransactionRepository.save(
-                BonusTransaction.accrual(client.getId(), sale.getId(), bonus, base, percent));
+                BonusTransaction.accrual(client.getId(), sale.getId(), bonus, base, percent, rules)); // US-28: rules
         clientRepository.addBonuses(client.getId(), bonus, OffsetDateTime.now(clock));
         return bonus;
     }

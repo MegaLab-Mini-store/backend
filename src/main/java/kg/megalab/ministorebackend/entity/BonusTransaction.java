@@ -50,18 +50,20 @@ public class BonusTransaction {
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
+    // US-28: база, округление и курс бонуса берутся из действующих правил, а не жёстко
     public static BonusTransaction accrual(Long clientId, Long saleId, Long amount,
-                                           Long baseAmount, Integer percent) {
+                                           Long baseAmount, Integer percent,
+                                           LoyaltySettings rules) { // US-28
         BonusTransaction tx = new BonusTransaction();
         tx.clientId = clientId;
         tx.saleId = saleId;
         tx.amount = amount;
         tx.operationType = BonusOperationType.ACCRUAL;
-        tx.baseType = BonusBase.PAID_AMOUNT;
+        tx.baseType = rules.getAccrualBase();   // US-28
         tx.baseAmount = baseAmount;
         tx.percent = percent;
-        tx.rounding = BonusRounding.FLOOR;
-        tx.bonusValue = 1;
+        tx.rounding = rules.getRounding();      // US-28
+        tx.bonusValue = rules.getBonusValue();  // US-28
         return tx;
     }
 
