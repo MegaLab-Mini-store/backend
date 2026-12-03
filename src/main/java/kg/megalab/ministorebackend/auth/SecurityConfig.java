@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod; // US-28
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AnonymousAuthenticationToken; // US-30
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -41,6 +42,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/login", "/actuator/health", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/api/v1/auth/telegram").permitAll() // US-30: вход клиента Mini App
                         .requestMatchers("/api/v1/clients/me", "/api/v1/clients/me/**").hasAuthority(ClientBearerFilter.ROLE_CLIENT) // US-30
+                        .requestMatchers(HttpMethod.GET, "/api/v1/loyalty/settings").authenticated() // US-28: правила бонусов читают и кассир, и клиент
                         .anyRequest().access((authentication, context) -> // US-30: всё остальное - только кассир, не клиент
                                 new AuthorizationDecision(isStaff(authentication.get()))))
                 .addFilterBefore(new BearerFilter(auth), UsernamePasswordAuthenticationFilter.class)
