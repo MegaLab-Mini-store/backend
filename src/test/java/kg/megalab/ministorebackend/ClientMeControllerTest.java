@@ -46,10 +46,15 @@ class ClientMeControllerTest {
                 DELETE FROM bonus_transactions
                  WHERE client_id IN (SELECT id FROM clients WHERE telegram_id BETWEEN :min AND :max)
                 """).param("min", TG_MIN).param("max", TG_MAX).update();
-        jdbc.sql("""
-                DELETE FROM inventory_movements
-                 WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US30-%')
-                """).update();
+        jdbc.sql("ALTER TABLE inventory_movements DISABLE TRIGGER trg_inventory_movements_immutable").update();
+        try {
+            jdbc.sql("""
+                    DELETE FROM inventory_movements
+                     WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US30-%')
+                    """).update();
+        } finally {
+            jdbc.sql("ALTER TABLE inventory_movements ENABLE TRIGGER trg_inventory_movements_immutable").update();
+        }
         jdbc.sql("""
                 DELETE FROM sale_items
                  WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US30-%')

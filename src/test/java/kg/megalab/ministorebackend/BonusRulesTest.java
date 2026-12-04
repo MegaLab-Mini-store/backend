@@ -46,10 +46,15 @@ class BonusRulesTest {
                 DELETE FROM debts
                  WHERE client_id IN (SELECT id FROM clients WHERE client_code LIKE 'TEST-US28-%')
                 """).update();
-        jdbc.sql("""
-                DELETE FROM inventory_movements
-                 WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US28-%')
-                """).update();
+        jdbc.sql("ALTER TABLE inventory_movements DISABLE TRIGGER trg_inventory_movements_immutable").update();
+        try {
+            jdbc.sql("""
+                    DELETE FROM inventory_movements
+                     WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US28-%')
+                    """).update();
+        } finally {
+            jdbc.sql("ALTER TABLE inventory_movements ENABLE TRIGGER trg_inventory_movements_immutable").update();
+        }
         jdbc.sql("""
                 DELETE FROM sale_items
                  WHERE product_id IN (SELECT id FROM products WHERE barcode LIKE 'TEST-US28-%')
