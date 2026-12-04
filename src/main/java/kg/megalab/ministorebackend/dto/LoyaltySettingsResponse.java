@@ -15,6 +15,7 @@ public record LoyaltySettingsResponse(
         @JsonProperty("rounding") BonusRounding rounding,
         @JsonProperty("accrual_moment") BonusAccrualMoment accrualMoment,
         @JsonProperty("bonus_value") Integer bonusValue,
+        @JsonProperty("max_redeem_percent") Integer maxRedeemPercent,
         @JsonProperty("updated_at") OffsetDateTime updatedAt
 ) {
     public static LoyaltySettingsResponse from(LoyaltySettings settings) {
@@ -23,6 +24,7 @@ public record LoyaltySettingsResponse(
                 settings.getRounding(),
                 settings.getAccrualMoment(),
                 settings.getBonusValue(),
+                settings.getMaxRedeemPercent(),
                 settings.getUpdatedAt()
         );
     }

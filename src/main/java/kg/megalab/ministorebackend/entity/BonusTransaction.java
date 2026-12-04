@@ -67,6 +67,19 @@ public class BonusTransaction {
         return tx;
     }
 
+    // US-29: списание бонусов при оплате чека (основание — saleId, сумма отрицательная)
+    public static BonusTransaction redemption(Long clientId, Long saleId, Long amount,
+                                              Long checkTotal, LoyaltySettings rules) {
+        BonusTransaction tx = new BonusTransaction();
+        tx.clientId = clientId;
+        tx.saleId = saleId;
+        tx.amount = -Math.abs(amount);
+        tx.operationType = BonusOperationType.REDEMPTION;
+        tx.baseAmount = checkTotal;
+        tx.bonusValue = rules.getBonusValue();
+        return tx;
+    }
+
     @PrePersist
     void prePersist() {
         this.createdAt = OffsetDateTime.now();

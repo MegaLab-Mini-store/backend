@@ -13,6 +13,8 @@ import kg.megalab.ministorebackend.dto.SyncOperationResponse;
 import kg.megalab.ministorebackend.dto.SyncPushRequest;
 import kg.megalab.ministorebackend.dto.SyncPushResponse;
 import kg.megalab.ministorebackend.entity.*;
+import kg.megalab.ministorebackend.exception.BonusRedeemLimitExceededException;
+import kg.megalab.ministorebackend.exception.InsufficientBonusesException;
 import kg.megalab.ministorebackend.exception.SaleRejectedException;
 import kg.megalab.ministorebackend.repository.DebtRepository;
 import kg.megalab.ministorebackend.repository.SaleRepository;
@@ -79,13 +81,22 @@ public class SyncService {
         try {
             return transactionTemplate.execute(status -> applySale(userId, operation, hash));
         } catch (SaleRejectedException e) {
-            transactionTemplate.executeWithoutResult(status -> syncRepository.save(
-                    SyncOperation.rejected(clientUuid, operation.op(), hash, toJson(operation.payload()),
-                            e.getErrorCode(), e.getMessage(), now())));
-            return SyncOperationResponse.rejected(clientUuid, e.getErrorCode(), e.getMessage());
+            return saveRejected(operation, hash, e.getErrorCode(), e.getMessage());
+        } catch (InsufficientBonusesException e) {
+            return saveRejected(operation, hash, "INSUFFICIENT_BONUSES", e.getMessage());
+        } catch (BonusRedeemLimitExceededException e) {
+            return saveRejected(operation, hash, "BONUS_REDEEM_LIMIT_EXCEEDED", e.getMessage());
         } catch (DataIntegrityViolationException e) {
             return checkRepeat(clientUuid, hash).orElseThrow(() -> e);
         }
+    }
+
+    private SyncOperationResponse saveRejected(SyncOperationRequest operation, String hash,
+                                               String errorCode, String message) {
+        transactionTemplate.executeWithoutResult(status -> syncRepository.save(
+                SyncOperation.rejected(operation.clientUuid(), operation.op(), hash,
+                        toJson(operation.payload()), errorCode, message, now())));
+        return SyncOperationResponse.rejected(operation.clientUuid(), errorCode, message);
     }
 
     private SyncOperationResponse applySale(Long userId, SyncOperationRequest operation, String hash) {
@@ -111,7 +122,8 @@ public class SyncService {
                     ? debtRepository.findBySaleId(sale.getId()).map(Debt::getId).orElse(null)
                     : null;
             return SyncOperationResponse.duplicate(clientUuid,
-                    new CompleteSaleResult(sale.getId(), sale.getTotalAmount(), sale.getEarnedBonuses(), debtId));
+                    new CompleteSaleResult(sale.getId(), sale.getTotalAmount(),
+                            sale.getBonusSpent(), sale.getEarnedBonuses(), debtId));
         });
     }
 

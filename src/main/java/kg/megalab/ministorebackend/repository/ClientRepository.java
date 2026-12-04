@@ -52,4 +52,17 @@ public interface ClientRepository extends JpaRepository<Client, Long> {
     // US30: найти клиента по Telegram ID при входе в Mini App
     @EntityGraph(attributePaths = "loyaltyLevel")
     Optional<Client> findByTelegramId(Long telegramId);
+
+    // US-29: атомарное списание бонусов с защитой от отрицательного баланса
+    @Modifying
+    @Query("""
+        UPDATE Client c
+           SET c.bonusBalance = c.bonusBalance - :amount,
+               c.updatedAt = :now
+         WHERE c.id = :clientId
+           AND c.bonusBalance >= :amount
+        """)
+    int spendBonuses(@Param("clientId") Long clientId,
+                     @Param("amount") Long amount,
+                     @Param("now") OffsetDateTime now);
 }

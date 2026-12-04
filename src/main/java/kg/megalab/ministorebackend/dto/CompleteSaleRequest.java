@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -18,6 +19,7 @@ public record CompleteSaleRequest(
         @JsonProperty("replaces_client_uuid") @Size(min = 8, max = 64) String replacesClientUuid,
         @JsonProperty("client_code") @Size(max = 255) String clientCode, // US-27: @Size
         @JsonProperty("debt_reminder_date") LocalDate debtReminderDate,
+        @JsonProperty("bonus_to_spend") @PositiveOrZero Long bonusToSpend,
         @NotEmpty List<@Valid CompleteSaleItemRequest> items
 ) {
     public CompleteSaleRequest(
@@ -27,6 +29,18 @@ public record CompleteSaleRequest(
             String replacesClientUuid,
             List<CompleteSaleItemRequest> items
     ) {
-        this(clientUuid, paymentMethod, occurredAt, replacesClientUuid, null, null, items);
+        this(clientUuid, paymentMethod, occurredAt, replacesClientUuid, null, null, null, items);
+    }
+
+    public CompleteSaleRequest(
+            String clientUuid,
+            PaymentMethod paymentMethod,
+            OffsetDateTime occurredAt,
+            String replacesClientUuid,
+            String clientCode,
+            LocalDate debtReminderDate,
+            List<CompleteSaleItemRequest> items
+    ) {
+        this(clientUuid, paymentMethod, occurredAt, replacesClientUuid, clientCode, debtReminderDate, null, items);
     }
 }

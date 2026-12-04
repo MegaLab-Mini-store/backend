@@ -42,6 +42,12 @@ public class SaleService {
                     "Продажа в долг возможна только с клиентом");
         }
 
+        long bonusToSpend = request.bonusToSpend() != null ? request.bonusToSpend() : 0L;
+        if (bonusToSpend > 0 && client == null) {
+            throw new SaleRejectedException("VALIDATION_ERROR",
+                    "Списание бонусов невозможно без клиента");
+        }
+
         Map<Long, Product> products = loadProducts(request);
 
         Sale sale = Sale.create(userId, request.paymentMethod());
@@ -69,7 +75,14 @@ public class SaleService {
         quantityByProduct.forEach((productId, quantity) ->
                 stockService.apply(productId, -quantity, OperationType.SALE, saved.getId(), "Продажа"));
 
-        if (client != null) {                                                  // US-27
+        if (client != null) {
+            if (bonusToSpend > 0) {
+                long spent = bonusService.redeemForSale(saved, client, bonusToSpend);
+                saved.setBonusSpent(spent);
+                if (request.paymentMethod() != PaymentMethod.DEBT) {
+                    saved.setPaidAmount(saved.getTotalAmount() - spent);
+                }
+            }
             saved.setEarnedBonuses(bonusService.accrueForSale(saved, client)); // US-27
         }                                                                      // US-27
 
@@ -84,7 +97,13 @@ public class SaleService {
             }
         }
 
-        return new CompleteSaleResult(saved.getId(), saved.getTotalAmount(), saved.getEarnedBonuses(), debtId);
+        return new CompleteSaleResult(
+                saved.getId(),
+                saved.getTotalAmount(),
+                saved.getBonusSpent(),
+                saved.getEarnedBonuses(),
+                debtId
+        );
     }
 
     private Client resolveClient(String clientCode) {

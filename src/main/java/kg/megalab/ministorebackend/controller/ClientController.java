@@ -90,4 +90,17 @@ public class ClientController {
     ) {
         return ResponseEntity.ok(debtService.getClientDebts(id, limit, offset));
     }
+
+    @GetMapping("/{id}/bonus-transactions")
+    @Operation(
+            summary = "История бонусов клиента",
+            description = "Возвращает пагинированную историю начислений и списаний бонусов клиента (новые сверху)"
+    )
+    public ResponseEntity<PageResponse<BonusTransactionResponse>> getClientBonusTransactions(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int limit,
+            @RequestParam(defaultValue = "0") @Min(0) int offset
+    ) {
+        return ResponseEntity.ok(clientService.getClientBonusTransactions(id, limit, offset));
+    }
 }
