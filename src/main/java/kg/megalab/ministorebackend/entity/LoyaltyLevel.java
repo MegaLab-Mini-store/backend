@@ -33,4 +33,11 @@ public class LoyaltyLevel {
         loyaltyLevel.cashbackPercentage = cashbackPercentage;
         return loyaltyLevel;
     }
+
+    // US-26: владелец меняет название и процент уровня. Прошлые начисления не меняются:
+    // процент на момент продажи уже записан в bonus_transactions.percent
+    public void changeTerms(String name, Integer cashbackPercentage) { // US-26
+        this.name = name; // US-26
+        this.cashbackPercentage = cashbackPercentage; // US-26
+    } // US-26
 }
